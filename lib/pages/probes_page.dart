@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../state.dart';
 import '../api.dart';
 import '../models.dart';
+import '../probe_stats.dart';
 import '../theme.dart';
 import '../widgets/widgets.dart';
 import '../ui.dart';
@@ -326,12 +327,32 @@ class _TaskTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = task;
-    // 状态行：目标常驻（一行里认得出是哪台），有结果时后面接延迟/丢包
+    // 状态行：目标常驻（一行里认得出是哪台）；延迟/丢包只在采样新鲜时显示，
+    // 并带实际协议与采样时间；采样缺失/过期时写未锁定/数据过期，不拿旧数当结论。
+    final lastSec = t.lastTs == null
+        ? null
+        : (t.lastTs! > 1000000000000 ? t.lastTs! ~/ 1000 : t.lastTs!);
+    final age = lastSec == null
+        ? null
+        : DateTime.now().millisecondsSinceEpoch ~/ 1000 - lastSec;
+    final freshLimit = t.interval * 3 > 300 ? t.interval * 3 : 300;
+    final proto = protocolLabelOf(t.type);
+    final fresh =
+        proto != null && age != null && age >= -300 && age <= freshLimit;
+    final sampleText = lastSec == null
+        ? ''
+        : () {
+            final d = DateTime.fromMillisecondsSinceEpoch(lastSec * 1000);
+            String two(int v) => v.toString().padLeft(2, '0');
+            return '${two(d.hour)}:${two(d.minute)}';
+          }();
     final sub = t.ok == null
         ? t.target
-        : t.ok == true
-            ? '${t.target} · ${t.latency?.toStringAsFixed(1) ?? '--'}ms · 丢包 ${t.loss?.toStringAsFixed(0) ?? '--'}%'
-            : '不可达 · ${t.target}';
+        : !fresh
+            ? '${t.target} · ${(lastSec == null || proto == null || (age != null && age < -300)) ? '未锁定' : '数据过期'}'
+            : t.ok == true
+                ? '${t.target} · ${t.latency?.toStringAsFixed(1) ?? '--'}ms · 丢包 ${t.loss?.toStringAsFixed(0) ?? '--'}% · $proto · $sampleText'
+                : '不可达 · ${t.target} · $proto · $sampleText';
     return Opacity(
       opacity: t.enabled ? 1 : 0.55,
       child: GlassCard(
@@ -380,7 +401,7 @@ class _TaskTile extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Text(t.type.toUpperCase(),
+                  Text(protocolLabelOf(t.type) ?? '未锁定',
                       style: TextStyle(
                           fontSize: 11, color: BocchiTheme.inkSoft)),
                   if (_admin)
@@ -476,13 +497,19 @@ class _TaskTile extends StatelessWidget {
           if (context.mounted) Navigator.pop(context);
           if (context.mounted) {
             final lat = r['latency'], loss = r['loss'];
+            final proto = protocolLabelOf(task.type);
+            final now = DateTime.now();
+            String two(int v) => v.toString().padLeft(2, '0');
+            final nowText = '${two(now.hour)}:${two(now.minute)}';
             showDialog(
               context: context,
               builder: (_) => AlertDialog(
                 title: Text('${task.name} 测试结果'),
-                content: Text(lat == null
-                    ? '不可达（丢包 ${loss ?? 100}%）'
-                    : '延迟 ${lat}ms · 丢包 ${loss ?? 0}%'),
+                content: Text(proto == null
+                    ? '未锁定：协议缺失'
+                    : lat == null
+                        ? '不可达（丢包 ${loss ?? 100}%）· $proto · 服务端即时测试 · $nowText'
+                        : '延迟 ${lat}ms · 丢包 ${loss ?? 0}% · $proto · 服务端即时测试 · $nowText'),
                 actions: [
                   TextButton(
                       onPressed: () =>

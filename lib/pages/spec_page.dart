@@ -45,10 +45,9 @@ class _SpecPageState extends State<SpecBody> {
     }
   }
 
-  List<Map<String, dynamic>> _hops(String carrier) {
+  Map<String, dynamic>? _mtrEntry(String carrier) {
     final m = widget.mtr[carrier];
-    if (m is! Map<String, dynamic>) return const [];
-    return ((m['hops'] as List?) ?? []).cast<Map<String, dynamic>>();
+    return m is Map<String, dynamic> ? m : null;
   }
 
   Future<void> _record(String carrier) async {
@@ -202,6 +201,7 @@ class _SpecPageState extends State<SpecBody> {
   }
 
   Widget _routeCell(String name, String carrier) {
+    final prov = mtrProvenance(carrier, _mtrEntry(carrier));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -211,13 +211,18 @@ class _SpecPageState extends State<SpecBody> {
         const SizedBox(height: 6),
         Row(
           children: [
-            RoutePill(
-                '回', routeLabelFromHops(carrier, _hops(carrier))),
+            RoutePill('回', prov.label,
+                unknownText: prov.pillUnknownText),
             const SizedBox(width: 6),
             RoutePill('去', _outLabels[carrier],
                 onTap: () => _record(carrier)),
           ],
         ),
+        if (_outDates[carrier] != null) ...[
+          const SizedBox(height: 4),
+          Text('去程录入 ${_outDates[carrier]}',
+              style: TextStyle(fontSize: 11, color: BocchiTheme.inkSoft)),
+        ],
       ],
     );
   }

@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import '../state.dart';
 import '../models.dart';
+import '../probe_stats.dart';
 import '../theme.dart';
 import 'widgets.dart';
 import '../pages/node_admin.dart';
@@ -431,7 +432,7 @@ class _RegionProbesState extends State<_RegionProbes> {
     final ps = groups[_region] ?? [];
     double? minLat;
     for (final p in ps) {
-      final l = p.latencyMs;
+      final l = lockedLatencyValue(p);
       if (l != null && (minLat == null || l < minLat)) minLat = l;
     }
     final slim = widget.style == ProbesStyle.slim;
@@ -500,7 +501,8 @@ class _RegionProbesState extends State<_RegionProbes> {
 
   /// 探测目标单格：延迟大数字在上、线路胶囊在下
   Widget _probeCell(NodeProbe p, double? minLat) {
-    final lat = p.latencyMs;
+    final prov = probeProvenance(p);
+    final lat = prov.locked ? p.latencyMs : null;
     final isMin = lat != null && lat == minLat;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -511,16 +513,16 @@ class _RegionProbesState extends State<_RegionProbes> {
             text: TextSpan(
               children: [
                 TextSpan(
-                  text: lat == null ? '--' : lat.toStringAsFixed(0),
+                  text: lat == null ? prov.statusText : lat.toStringAsFixed(0),
                   style: TextStyle(
-                      fontSize: 19,
+                      fontSize: lat == null ? 13 : 19,
                       fontWeight: FontWeight.w800,
                       color: isMin
                           ? BocchiTheme.pinkDeep
                           : BocchiTheme.ink),
                 ),
                 TextSpan(
-                    text: ' ms',
+                    text: lat == null ? '' : ' ms',
                     style: TextStyle(
                         fontSize: 11,
                         color: BocchiTheme.inkSoft)),
@@ -531,7 +533,7 @@ class _RegionProbesState extends State<_RegionProbes> {
           Row(
             children: [
               LineCapsule(carrierOf(p)),
-              if (p.lossPct != null) ...[
+              if (prov.locked && p.lossPct != null) ...[
                 const SizedBox(width: 5),
                 Flexible(
                   child: Text(
@@ -545,6 +547,10 @@ class _RegionProbesState extends State<_RegionProbes> {
               ],
             ],
           ),
+          const SizedBox(height: 3),
+          Text(prov.shortText,
+              style:
+                  TextStyle(fontSize: 9.5, color: BocchiTheme.inkSoft)),
           const SizedBox(height: 6),
           // key 含节点 id + 当前省份 + 任务 id：切省份/切节点时新建
           // State 重播渐进动画；同节点同省份的数据刷新同 key 不重播。

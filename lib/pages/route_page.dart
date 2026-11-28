@@ -82,21 +82,19 @@ class _RoutePageState extends State<RouteBody> {
     return ((m['hops'] as List?) ?? []).cast<Map<String, dynamic>>();
   }
 
-  String? _tsText(String carrier) {
+  Map<String, dynamic>? _mtrEntry(String carrier) {
     final m = widget.mtr[carrier];
-    final ts = m is Map<String, dynamic> ? m['ts'] : null;
-    if (ts is! num) return null;
-    final ms = ts > 1000000000000 ? ts.toInt() : ts.toInt() * 1000;
-    final d = DateTime.fromMillisecondsSinceEpoch(ms);
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${d.month}/${d.day} ${two(d.hour)}:${two(d.minute)}';
+    return m is Map<String, dynamic> ? m : null;
   }
+
+  MtrProvenance _mtrProv(String carrier) =>
+      mtrProvenance(carrier, _mtrEntry(carrier));
 
   @override
   Widget build(BuildContext context) {
     final hops = _hops(_carrier);
     final medians = medianLatencyByRegion(widget.node.nodeProbes, _region);
-    final tsText = _tsText(_carrier);
+    final mtrProv = _mtrProv(_carrier);
     return ListView(
         padding: const EdgeInsets.all(12),
         children: [
@@ -268,16 +266,14 @@ class _RoutePageState extends State<RouteBody> {
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
-                                routeLabelFromHops(c, _hops(c)) ??
-                                    '未识别',
+                                _mtrProv(c).label ??
+                                    _mtrProv(c).statusText,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                     fontWeight: FontWeight.w700,
-                                    color:
-                                        routeLabelFromHops(c, _hops(c)) ==
-                                                null
-                                            ? BocchiTheme.inkSoft
-                                            : const Color(0xFF1F9E8E)),
+                                    color: _mtrProv(c).locked
+                                        ? const Color(0xFF1F9E8E)
+                                        : BocchiTheme.inkSoft),
                               ),
                             ),
                           ],
@@ -291,18 +287,18 @@ class _RoutePageState extends State<RouteBody> {
           const SizedBox(height: 10),
           Text(
             medians.isEmpty
-                ? '$_region暂无拨测'
+                ? '$_region三网中位延迟：${regionLatencyProvenanceText(widget.node.nodeProbes, _region)}'
                 : '$_region三网中位延迟：${[
                     for (final c in ['telecom', 'unicom', 'mobile'])
                       if (medians[c] != null)
                         '${ispNames[c]} ${medians[c]!.toStringAsFixed(0)}ms'
-                  ].join(' · ')}',
+                  ].join(' · ')} · ${regionLatencyProvenanceText(widget.node.nodeProbes, _region)}',
             style:
                 TextStyle(fontSize: 12.5, color: BocchiTheme.inkSoft),
           ),
           const SizedBox(height: 4),
           Text(
-            'MTR · ICMP${tsText == null ? '' : ' · $tsText'} · 单组测量（目标全国 DNS），不分地区',
+            '${mtrProv.provenanceText} · 单组测量（目标全国 DNS），不分地区',
             style:
                 TextStyle(fontSize: 12.5, color: BocchiTheme.inkSoft),
           ),
@@ -334,7 +330,7 @@ class _RoutePageState extends State<RouteBody> {
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  '暂无数据 · agent 每 30 分钟跑一次',
+                  '${mtrProv.statusText}：${mtrProv.reasonText} · agent 每 30 分钟跑一次',
                   style: TextStyle(
                       fontSize: 13, color: BocchiTheme.inkSoft),
                 ),
@@ -561,7 +557,7 @@ class _RoutePageState extends State<RouteBody> {
   }
 
   Widget _histRow(RouteSnapshot s, {bool isFirst = false}) {
-    String lbl(String? v) => v ?? '未识别';
+    String lbl(String? v) => v ?? '本轮未识别';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

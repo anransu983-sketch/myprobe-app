@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../merchant.dart';
 import '../outbound_routes.dart';
 import '../route_history.dart';
+import '../probe_stats.dart';
 import '../route_labels.dart';
 import '../state.dart';
 import '../models.dart';
@@ -111,6 +112,7 @@ class NodeDetailBodyState extends State<NodeDetailBody>
   // 服务端测不了去程（拨测全在 VPS 上跑），这行是唯一能拿到去程数的办法。
   double? _outboundMs;
   int? _outboundPort;
+  DateTime? _outboundAt;
   bool _outboundBusy = false;
   bool _outboundFailed = false;
   bool _outboundVpn = false; // 测时发现代理开着：数字不可信，直接明示
@@ -189,16 +191,24 @@ class NodeDetailBodyState extends State<NodeDetailBody>
     });
   }
 
-  /// netq 各运营商最新延迟的均值（无数据返回 null）
+  /// netq 三网最新延迟均值：三网采样都新鲜才给排名结论；任一缺失/过期返回 null。
   double? _avgNetq(Map<String, dynamic> netq) {
     final vals = <double>[];
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     for (final isp in _ispNames.keys) {
       final lt = (netq[isp] as Map<String, dynamic>?)?['latest']
           as Map<String, dynamic>?;
       final lat = lt?['lat'];
-      if (lat != null) vals.add((lat as num).toDouble());
+      final tsRaw = lt?['ts'];
+      final ts = tsRaw is num
+          ? (tsRaw > 1000000000000 ? tsRaw.toInt() ~/ 1000 : tsRaw.toInt())
+          : null;
+      if (lat == null || ts == null) return null;
+      final age = nowSec - ts;
+      if (age < -300 || age > 900) return null;
+      vals.add((lat as num).toDouble());
     }
-    if (vals.isEmpty) return null;
+    if (vals.length != _ispNames.length) return null;
     return vals.reduce((a, b) => a + b) / vals.length;
   }
 
@@ -254,10 +264,12 @@ class NodeDetailBodyState extends State<NodeDetailBody>
       _loadOutRoutes(nn.id);
       // v1.17.10：回程标签快照记一笔（本机存，无变化不写）；
       // 线路变化记录从这里攒，记录始于第一次进页的日期。
-      recordRouteSnapshot(nn.id, {
-        for (final t in ['telecom', 'unicom', 'mobile'])
-          t: _labelFor(t),
-      });
+      if (_routeSnapshotReady()) {
+        recordRouteSnapshot(nn.id, {
+          for (final t in ['telecom', 'unicom', 'mobile'])
+            t: _labelFor(t),
+        });
+      }
       // 进页自动测一次去程（本机直连）；下拉刷新不重测，点行内刷新才重测
       if (_outboundFor != nn.id) {
         _outboundFor = nn.id;
@@ -1087,10 +1099,7 @@ class NodeDetailBodyState extends State<NodeDetailBody>
           .toList();
       series.add(_Series(_ispNames[isp]!, lats, colorMap[isp]!));
       final lt = d?['latest'] as Map<String, dynamic>?;
-      if (lt != null && lt['lat'] != null) {
-        lts.add(
-            '${_ispNames[isp]} ${(lt['lat'] as num).toStringAsFixed(1)}ms');
-      }
+      lts.add('${_ispNames[isp]} ${netqLatestText(lt)}');
     }
     var xLen = 0;
     for (final s in series) {
@@ -1230,6 +1239,7 @@ class NodeDetailBodyState extends State<NodeDetailBody>
           _outboundBusy = false;
           _outboundVpn = true;
           _outboundMs = null;
+          _outboundAt = null;
           _outboundFailed = false;
         });
       }
@@ -1241,6 +1251,7 @@ class NodeDetailBodyState extends State<NodeDetailBody>
         _outboundFailed = false;
         _outboundVpn = false;
         _outboundMs = null;
+        _outboundAt = null;
       });
     }
     final ports = <int>[];
@@ -1268,31 +1279,39 @@ class NodeDetailBodyState extends State<NodeDetailBody>
       _outboundBusy = false;
       _outboundMs = best;
       _outboundPort = bestPort;
+      _outboundAt = best == null ? null : DateTime.now();
       _outboundFailed = best == null;
     });
   }
 
-  /// 本页三网回程（运营商键 → 线路名），只有能判定的才进 map
+  String _outboundTimeText() {
+    final at = _outboundAt;
+    if (at == null) return '未锁定';
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(at.hour)}:${two(at.minute)}';
+  }
+
+  Map<String, dynamic>? _mtrEntry(String carrier) {
+    final m = _mtr[carrier];
+    return m is Map<String, dynamic> ? m : null;
+  }
+
+  /// 本页三网回程（运营商键 → 线路名），只有完整 MTR 锁定后才进 map
   Map<String, String> _routeLabelsByKey() {
     final out = <String, String>{};
-    for (final t in _mtr.keys.where((k) => _ispNames.containsKey(k))) {
-      final hops = (((_mtr[t] as Map<String, dynamic>?)?['hops'] as List?) ??
-              [])
-          .cast<Map<String, dynamic>>();
-      final label = routeLabelFromHops(t, hops);
+    for (final t in _ispNames.keys) {
+      final label = lockedRouteLabel(t, _mtrEntry(t));
       if (label != null) out[t] = label;
     }
     return out;
   }
 
-  /// 单个运营商的回程线路名（判不出为 null）；线路变化记录快照用。
-  String? _labelFor(String carrier) {
-    final hops = (((_mtr[carrier] as Map<String, dynamic>?)?['hops']
-                as List?) ??
-            [])
-        .cast<Map<String, dynamic>>();
-    return routeLabelFromHops(carrier, hops);
-  }
+  /// 单个运营商的回程线路名（未锁定/判不出为 null）；线路变化记录快照用。
+  String? _labelFor(String carrier) =>
+      lockedRouteLabel(carrier, _mtrEntry(carrier));
+
+  bool _routeSnapshotReady() => ['telecom', 'unicom', 'mobile']
+      .every((t) => mtrSampleComplete(t, _mtrEntry(t)));
 
   /// 本页三网回程（运营商名 → 线路名），只有能判定的才进 map
   Map<String, String> _routeLabels() {
@@ -1394,7 +1413,7 @@ class NodeDetailBodyState extends State<NodeDetailBody>
                             : _outboundVpn
                                 ? '代理已开启，去程测不准 · 关代理后点按重测'
                                 : _outboundMs != null
-                                    ? '约 ${_outboundMs!.toStringAsFixed(0)} ms · 本机直连（TCP，端口 $_outboundPort）'
+                                    ? '约 ${_outboundMs!.toStringAsFixed(0)} ms · 本机直连（TCP，端口 $_outboundPort）· ${_outboundTimeText()}'
                                     : _outboundFailed
                                         ? '测不到，点按重试'
                                         : '点按测量',
@@ -1413,7 +1432,7 @@ class NodeDetailBodyState extends State<NodeDetailBody>
             if (targets.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Text('回程由 MTR 跳点判定；去程线路点「去」录入手机 tracepath 实测，去程延迟为本机直连实测',
+                child: Text('回程由 MTR 跳点判定（来源：MTR · 协议：ICMP）；未锁定/样本不足/数据过期时不给线路名。去程线路点「去」录入手机 tracepath 实测，去程延迟为本机直连实测',
                     style: TextStyle(
                         fontSize: 11.5, color: BocchiTheme.inkSoft)),
               ),
@@ -1576,11 +1595,12 @@ class NodeDetailBodyState extends State<NodeDetailBody>
         break;
       }
     }
-    final ilat = intl?.latencyMs;
-    if (ilat != null) {
+    if (intl != null) {
+      final prov = probeProvenance(intl);
       rows.add((
         title: '🌍 国际延迟',
-        body: Text('AWS 东京 ${ilat.toStringAsFixed(0)} ms',
+        body: Text(
+            'AWS 东京 ${lockedProbeText(intl, intl.latencyMs, digits: 0)}${prov.locked && intl.latencyMs != null ? ' · ${prov.shortText}' : ''}',
             style: TextStyle(fontSize: 13, color: BocchiTheme.ink)),
         tab: 4,
       ));
@@ -1710,14 +1730,18 @@ class NodeDetailBodyState extends State<NodeDetailBody>
     final outParts = <String>[];
     for (final t in ['telecom', 'unicom', 'mobile']) {
       final l = _outRoutes[t];
-      if (l != null) outParts.add('${_ispNames[t]} $l');
+      if (l != null) {
+        final d = _outRouteDates[t];
+        outParts.add('${_ispNames[t]} $l${d == null ? '' : '（$d）'}');
+      }
     }
     if (outParts.isNotEmpty) {
       parts.add('本机去程：${outParts.join('、')}');
     }
     // 去程（本机直测）：只有测出数才写
     if (_outboundMs != null) {
-      parts.add('本机去程约 ${_outboundMs!.toStringAsFixed(0)} ms');
+      parts.add(
+          '本机去程约 ${_outboundMs!.toStringAsFixed(0)} ms（本机直连 TCP · ${_outboundTimeText()}）');
     }
     // v1.17.10：三网中位延迟句已删（概览页那张表整个拿掉了，小结不再
     // 提它）；排名单独成句。
@@ -1867,7 +1891,8 @@ class NodeDetailBodyState extends State<NodeDetailBody>
     final last = hops.isEmpty ? null : hops.last['avg'];
     final lastHost =
         hops.isEmpty ? '' : '${hops.last['host'] ?? ''}';
-    final route = routeLabelFromHops(t, hops);
+    final prov = mtrProvenance(t, _mtrEntry(t));
+    final route = prov.label;
     return Theme(
       data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
       child: ExpansionTile(
@@ -1887,14 +1912,14 @@ class NodeDetailBodyState extends State<NodeDetailBody>
                       fontWeight: FontWeight.w700,
                       color: BocchiTheme.ink)),
             ),
-            RoutePill('回', route),
+            RoutePill('回', route, unknownText: prov.pillUnknownText),
             const SizedBox(width: 6),
             RoutePill('去', _outRoutes[t],
                 onTap: () => _recordOutbound(t)),
           ],
         ),
         subtitle: Text(
-          '${hops.length} 跳${last == null ? '' : ' · 末跳 ${(last as num).toStringAsFixed(1)} ms'}${lastHost.isEmpty ? '' : ' · $lastHost'}',
+          '${prov.provenanceText}${prov.locked && last != null ? ' · 末跳 ${(last as num).toStringAsFixed(1)} ms' : ''}${lastHost.isEmpty ? '' : ' · $lastHost'}${_outRouteDates[t] == null ? '' : ' · 去程录入 ${_outRouteDates[t]}'}',
           style: TextStyle(fontSize: 12, color: BocchiTheme.inkSoft),
           overflow: TextOverflow.ellipsis,
         ),

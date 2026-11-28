@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../state.dart';
 import '../models.dart';
+import '../probe_stats.dart';
 import '../theme.dart';
 import '../ui.dart';
 import '../widgets/widgets.dart';
@@ -405,8 +406,7 @@ class _ComparePageState extends State<ComparePage> {
       series.add(_CmpSeries(n.name.isEmpty ? n.id : n.name, lats,
           _lineColors[i % _lineColors.length]));
       final lt = d?['latest'] as Map<String, dynamic>?;
-      latests.add(
-          '${n.name.isEmpty ? n.id : n.name} ${lt?['lat'] == null ? '--' : '${(lt!['lat'] as num).toStringAsFixed(1)}ms'}');
+      latests.add('${n.name.isEmpty ? n.id : n.name} ${netqLatestText(lt)}');
     }
     var xLen = 0;
     var hasData = false;
@@ -620,7 +620,7 @@ class _ComparePageState extends State<ComparePage> {
               ],
               const SizedBox(height: 8),
               Text(
-                  '说明：连接被拒 / 超时均不计延迟，失败只显示 --；TCP 任务请填可建连的目标（如网站 443 端口），运营商 DNS 的 443 端口通常不通，测不到数据是正常的。',
+                  '说明：连接被拒 / 超时均不计延迟，失败只显示 --；数值按拨测任务最新采样，未锁定/数据过期格不显示延迟。TCP 任务请填可建连的目标（如网站 443 端口），运营商 DNS 的 443 端口通常不通，测不到数据是正常的。',
                   style: TextStyle(
                       fontSize: 11.5, color: BocchiTheme.inkSoft)),
             ],
@@ -744,7 +744,8 @@ class _ComparePageState extends State<ComparePage> {
     }
     final lat = p?.latencyMs;
     if (lat == null) return '--';
-    return '${lat.toStringAsFixed(1)}ms';
+    if (p?.type?.trim().toLowerCase() != 'tcp') return '未锁定';
+    return lockedProbeText(p, lat);
   }
 
   static String _mb(num b) =>

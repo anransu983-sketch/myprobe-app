@@ -617,36 +617,12 @@ class _MonitorPageState extends State<MonitorBody> {
     );
   }
 
-  /// 该地区三网拨测任务的实际协议（取任务上报的 type，不写死）：
-  /// 全 TCP → 'TCP'，全 ping → 'ICMP'，混合 → '混合'；任一任务
-  /// 缺 type（服务端 v6.12 前）或缺探针 → null，不猜。
-  String? _protoLabelForRegion() {
-    final types = <String>{};
-    for (final isp in ispNames.keys) {
-      final p = probeForRegionCarrier(
-          widget.node.nodeProbes, _region, ispNames[isp]!);
-      if (p?.type == null) return null;
-      types.add(p!.type!);
-    }
-    if (types.isEmpty) return null;
-    if (types.length == 1) {
-      final t = types.single;
-      if (t == 'tcp') return 'TCP';
-      if (t == 'ping') return 'ICMP';
-      return t.toUpperCase();
-    }
-    return '混合';
-  }
-
   Widget _statsCard() {
     final colorMap = {
       'telecom': BocchiTheme.pinkDeep,
       'unicom': const Color(0xFF7B61FF),
       'mobile': BocchiTheme.okGreen,
     };
-    String f(double? v, String unit) =>
-        v == null ? '--' : '${v.toStringAsFixed(1)}$unit';
-    final proto = _protoLabelForRegion();
     return GlassCard(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -675,13 +651,12 @@ class _MonitorPageState extends State<MonitorBody> {
             ),
             const Divider(height: 14),
             for (final isp in ispNames.keys) ...[
-              _statRow(isp, colorMap[isp]!, f),
+              _statRow(isp, colorMap[isp]!),
               if (isp != 'mobile') const Divider(height: 12),
             ],
             const SizedBox(height: 8),
             Text(
-                'Avg/Jitter 取该地区拨测近 22 次采样；Loss/Last 为最新一次'
-                '${proto == null ? '' : '；协议：$proto'}',
+                'Avg/Jitter 取该地区拨测近 22 次采样；Loss/Last 为最新一次；${regionLatencyProvenanceText(widget.node.nodeProbes, _region)}',
                 style:
                     TextStyle(fontSize: 11.5, color: BocchiTheme.inkSoft)),
           ],
@@ -690,14 +665,17 @@ class _MonitorPageState extends State<MonitorBody> {
     );
   }
 
-  Widget _statRow(
-      String isp, Color color, String Function(double?, String) f) {
+  Widget _statRow(String isp, Color color) {
     final p = probeForRegionCarrier(
         widget.node.nodeProbes, _region, ispNames[isp]!);
     final avg = p == null ? null : meanOf(p.histLat);
     final jit = p == null ? null : stddevOf(p.histLat);
     final loss = p?.lossPct;
     final last = p?.latencyMs;
+    final avgText = lockedProbeText(p, avg, requireSamples: true);
+    final jitText = lockedProbeText(p, jit, requireSamples: true);
+    final lossText = lockedProbeText(p, loss, unit: '%');
+    final lastText = lockedProbeText(p, last);
     final bars = p?.bars ?? const <bool>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -739,25 +717,25 @@ class _MonitorPageState extends State<MonitorBody> {
             const Spacer(),
             SizedBox(
                 width: 62,
-                child: Text(f(avg, 'ms'),
+                child: Text(avgText,
                     textAlign: TextAlign.right,
                     style: TextStyle(
                         fontSize: 13, color: BocchiTheme.ink))),
             SizedBox(
                 width: 62,
-                child: Text(f(jit, 'ms'),
+                child: Text(jitText,
                     textAlign: TextAlign.right,
                     style: TextStyle(
                         fontSize: 13, color: BocchiTheme.ink))),
             SizedBox(
                 width: 62,
-                child: Text(f(loss, '%'),
+                child: Text(lossText,
                     textAlign: TextAlign.right,
                     style: TextStyle(
                         fontSize: 13, color: BocchiTheme.ink))),
             SizedBox(
                 width: 62,
-                child: Text(f(last, 'ms'),
+                child: Text(lastText,
                     textAlign: TextAlign.right,
                     style: TextStyle(
                         fontSize: 13, color: BocchiTheme.ink))),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../state.dart';
 import '../models.dart';
+import '../probe_stats.dart';
 import '../theme.dart';
 import '../widgets/widgets.dart';
 import '../widgets/node_card.dart';
@@ -22,6 +23,10 @@ class _NodesPageState extends State<NodesPage> {
   bool _loading = true;
   String? _err;
   Timer? _timer;
+  bool _fetching = false;
+  final Stopwatch _pollClock = Stopwatch()..start();
+  Duration _pollBackoff = const Duration(seconds: 5);
+  Duration _nextSilentPoll = Duration.zero;
   final _hCtrl = PageController();
   final _pillScroll = ScrollController();
   int _page = 0; // 0=全部，1..n=第i个节点
@@ -45,10 +50,16 @@ class _NodesPageState extends State<NodesPage> {
   }
 
   Future<void> _fetch({bool silent = false}) async {
+    if (_fetching) return;
+    if (silent && _pollClock.elapsed < _nextSilentPoll) return;
+    _fetching = true;
     if (!silent) setState(() => _loading = true);
     try {
       final nodes = await AppState.instance.client.getNodes();
       if (!mounted) return;
+      _pollBackoff = const Duration(seconds: 5);
+      _nextSilentPoll =
+          _pollClock.elapsed + const Duration(seconds: 5);
       setState(() {
         _nodes = nodes;
         _err = null;
@@ -61,10 +72,17 @@ class _NodesPageState extends State<NodesPage> {
       });
     } catch (e) {
       if (!mounted) return;
+      _nextSilentPoll = _pollClock.elapsed + _pollBackoff;
+      final next = _pollBackoff * 2;
+      _pollBackoff = next > const Duration(seconds: 60)
+          ? const Duration(seconds: 60)
+          : next;
       setState(() {
         _err = '$e';
         _loading = false;
       });
+    } finally {
+      _fetching = false;
     }
   }
 
@@ -315,9 +333,17 @@ class _NodeRow extends StatelessWidget {
         .toList();
     double? minLat;
     for (final p in ps) {
-      final l = p.latencyMs;
+      final l = lockedLatencyValue(p);
       if (l != null && (minLat == null || l < minLat)) minLat = l;
     }
+    final probeProvText = ps.isEmpty
+        ? null
+        : (ps.every((p) => probeProvenance(p).locked)
+            ? '拨测 ${probeProvenance(ps.first).shortText}'
+            : probeProvenance(ps.firstWhere(
+                    (p) => !probeProvenance(p).locked,
+                    orElse: () => ps.first))
+                .statusText);
     final cur = n.currency ?? '¥';
     final sub = [
       if (n.hostname.isNotEmpty) n.hostname,
@@ -328,6 +354,7 @@ class _NodeRow extends StatelessWidget {
       if (n.quotaGb > 0)
         '流量 ${(n.quotaUsedGb > 0 ? n.quotaUsedGb : n.monthRxGb + n.monthTxGb).toStringAsFixed(1)}/${n.quotaGb.toStringAsFixed(0)}GB',
       updatedAgoText(n),
+      if (probeProvText != null) probeProvText,
     ].join(' · ');
     final content = Padding(
       padding:
@@ -381,8 +408,8 @@ class _NodeRow extends StatelessWidget {
           for (final p in ps)
             _LatencyCell(
                 probe: p,
-                isMin:
-                    p.latencyMs != null && p.latencyMs == minLat),
+                isMin: lockedLatencyValue(p) != null &&
+                    lockedLatencyValue(p) == minLat),
           Icon(Icons.chevron_right,
               size: 18, color: BocchiTheme.inkSoft),
         ],
@@ -407,7 +434,8 @@ class _LatencyCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lat = probe.latencyMs;
+    final prov = probeProvenance(probe);
+    final lat = prov.locked ? probe.latencyMs : null;
     return Padding(
       padding: const EdgeInsets.only(left: 8),
       child: SizedBox(
@@ -416,9 +444,9 @@ class _LatencyCell extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(lat == null ? '--' : lat.toStringAsFixed(0),
+            Text(lat == null ? prov.statusText : lat.toStringAsFixed(0),
                 style: TextStyle(
-                    fontSize: 17,
+                    fontSize: lat == null ? 10.5 : 17,
                     fontWeight: FontWeight.w800,
                     color: isMin
                         ? BocchiTheme.pinkDeep

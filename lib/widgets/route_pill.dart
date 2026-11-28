@@ -8,14 +8,16 @@ class RoutePill extends StatelessWidget {
   final String dir;
   final String? label;
   final VoidCallback? onTap;
-  const RoutePill(this.dir, this.label, {super.key, this.onTap});
+  final String? unknownText;
+  const RoutePill(this.dir, this.label,
+      {super.key, this.onTap, this.unknownText});
 
   @override
   Widget build(BuildContext context) {
     final known = label != null;
     final filled = dir == '回' && known;
     final text =
-        '$dir ${known ? label : (dir == '回' ? '未识别' : '未测')}';
+        '$dir ${known ? label : (unknownText ?? (dir == '回' ? '未识别' : '未测'))}';
     final pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(

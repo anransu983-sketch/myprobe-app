@@ -295,13 +295,21 @@ class IntlBody extends StatelessWidget {
                   _unmeasured('AWS 东京拨测任务未建出（需服务端 v6.9）')
                 else ...[
                   _kv('AWS 东京最新',
-                      '${tokyo.latencyMs?.toStringAsFixed(0) ?? '--'} ms'),
+                      lockedProbeText(tokyo, tokyo.latencyMs,
+                          unit: ' ms', digits: 0)),
                   _kv(
                       '中位',
-                      '${medianOf(tokyo.histLat.isNotEmpty ? tokyo.histLat : [tokyo.latencyMs])?.toStringAsFixed(0) ?? '--'} ms（近 22 次采样）'),
+                      lockedProbeText(tokyo, medianOf(tokyo.histLat),
+                          unit: ' ms', digits: 0, requireSamples: true)),
                   _kv('目标',
-                      'ec2.ap-northeast-1.amazonaws.com:443 · TCP'),
-                  if (last10.isNotEmpty) ...[
+                      'ec2.ap-northeast-1.amazonaws.com:443 · ${probeProvenance(tokyo).provenanceText}'),
+                  if (!probeProvenance(tokyo, requireSamples: true)
+                      .locked)
+                    _muted(probeProvenance(tokyo, requireSamples: true)
+                        .provenanceText),
+                  if (last10.isNotEmpty &&
+                      probeProvenance(tokyo, requireSamples: true)
+                          .locked) ...[
                     const SizedBox(height: 8),
                     const Text('最近 10 次握手',
                         style: TextStyle(

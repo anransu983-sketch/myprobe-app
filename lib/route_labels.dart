@@ -11,17 +11,20 @@
 // 中转 64.125.* + 几跳不回包，59.43/163 全程不出现），此时返回 null，
 // 调用方写“回程未识别”，不瞎猜——中转 IP 不是骨干网，不能拿它当线路名。
 
-/// MTR 跳点 → 线路名：先从 host 里提 IP，再按前缀判定。
-String? routeLabelFromHops(
-    String target, List<Map<String, dynamic>> hops) {
+List<String> _hopIps(List<Map<String, dynamic>> hops) {
   final ips = <String>[];
   final ipRe = RegExp(r'\b(?:\d{1,3}\.){3}\d{1,3}\b');
   for (final h in hops) {
     final m = ipRe.firstMatch('${h['host'] ?? ''}');
     if (m != null) ips.add(m.group(0)!);
   }
-  return labelFromIps(target, ips);
+  return ips;
 }
+
+/// MTR 跳点 → 线路名：先从 host 里提 IP，再按前缀判定。
+String? routeLabelFromHops(
+        String target, List<Map<String, dynamic>> hops) =>
+    labelFromIps(target, _hopIps(hops));
 
 /// 跳点 IP 列表 → 线路名；判不出返回 null。
 String? labelFromIps(String target, List<String> ips) {
@@ -67,4 +70,117 @@ String? labelFromIps(String target, List<String> ips) {
       return null;
   }
   return null;
+}
+
+/// MTR 回程结论锁定状态：完整样本才给线路名；完整但判不出为本轮未识别。
+enum MtrLockState { locked, unlocked, insufficient, stale, unidentified }
+
+class MtrProvenance {
+  final MtrLockState state;
+  final String? label;
+  final String sampleTimeText;
+  final int hopCount;
+  final String reasonText;
+  const MtrProvenance({
+    required this.state,
+    required this.label,
+    required this.sampleTimeText,
+    required this.hopCount,
+    required this.reasonText,
+  });
+
+  bool get locked => state == MtrLockState.locked;
+
+  String get statusText {
+    if (state == MtrLockState.locked) return '已锁定';
+    if (state == MtrLockState.unidentified) return '本轮未识别';
+    if (state == MtrLockState.stale) return '数据过期';
+    if (state == MtrLockState.insufficient) return '样本不足';
+    return '未锁定';
+  }
+
+  String get pillUnknownText {
+    if (state == MtrLockState.unidentified) return '未识别';
+    return statusText;
+  }
+
+  String get provenanceText {
+    if (locked || state == MtrLockState.unidentified) {
+      final base =
+          '来源：MTR · 协议：ICMP · 采样：$sampleTimeText · 跳数：$hopCount';
+      return locked ? base : '$base · 本轮未识别';
+    }
+    return '$statusText：$reasonText';
+  }
+}
+
+const int mtrFreshSeconds = 4500;
+
+int? _mtrTsSeconds(Object? ts) {
+  if (ts is! num) return null;
+  final v = ts.toInt();
+  if (v <= 0) return null;
+  return v > 1000000000000 ? v ~/ 1000 : v;
+}
+
+String _fmtMtrTs(Object? ts) {
+  final sec = _mtrTsSeconds(ts);
+  if (sec == null) return '无采样时间';
+  final d = DateTime.fromMillisecondsSinceEpoch(sec * 1000);
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${d.month}/${d.day} ${two(d.hour)}:${two(d.minute)}';
+}
+
+MtrProvenance mtrProvenance(String carrier,
+    Map<String, dynamic>? entry,
+    {DateTime? now}) {
+  if (entry == null) {
+    return const MtrProvenance(
+      state: MtrLockState.unlocked,
+      label: null,
+      sampleTimeText: '无采样时间',
+      hopCount: 0,
+      reasonText: '无 MTR 样本',
+    );
+  }
+  final hops = ((entry['hops'] as List?) ?? [])
+      .whereType<Map<String, dynamic>>()
+      .toList();
+  final tsText = _fmtMtrTs(entry['ts']);
+  MtrProvenance make(MtrLockState state, String reason,
+          {String? label}) =>
+      MtrProvenance(
+        state: state,
+        label: label,
+        sampleTimeText: tsText,
+        hopCount: hops.length,
+        reasonText: reason,
+      );
+  final sec = _mtrTsSeconds(entry['ts']);
+  if (sec == null) return make(MtrLockState.unlocked, '采样时间缺失');
+  final nowSec =
+      (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+  final age = nowSec - sec;
+  if (age < -300) return make(MtrLockState.unlocked, '采样时间异常');
+  if (age > mtrFreshSeconds) return make(MtrLockState.stale, '采样已过期');
+  final ips = _hopIps(hops);
+  final lastAvg = hops.isEmpty ? null : hops.last['avg'];
+  if (hops.length < 3 || ips.length < 2 || lastAvg == null) {
+    return make(MtrLockState.insufficient, '跳点不完整');
+  }
+  final label = labelFromIps(carrier, ips);
+  if (label == null) {
+    return make(MtrLockState.unidentified, '跳点无骨干前缀');
+  }
+  return make(MtrLockState.locked, '已锁定', label: label);
+}
+
+bool mtrSampleComplete(String carrier, Map<String, dynamic>? entry) {
+  final s = mtrProvenance(carrier, entry).state;
+  return s == MtrLockState.locked || s == MtrLockState.unidentified;
+}
+
+String? lockedRouteLabel(String carrier, Map<String, dynamic>? entry) {
+  final p = mtrProvenance(carrier, entry);
+  return p.locked ? p.label : null;
 }
