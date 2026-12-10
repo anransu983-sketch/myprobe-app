@@ -402,3 +402,152 @@ int latencyCellColor(double? lat) {
   if (lat < 200) return 0xFFFFB300; // 黄
   return 0xFFE53935; // 红
 }
+
+// ---------- v6.13：节点互测拓扑 + 异常事件榜 ----------
+
+/// 拓扑节点（/api/topology 的 nodes 项）：只有 id / 名称 / IP / 在线态
+class MeshNode {
+  final String id;
+  final String name;
+  final String ip;
+  final bool online;
+  final int lastSeen;
+  MeshNode({
+    required this.id,
+    required this.name,
+    required this.ip,
+    required this.online,
+    required this.lastSeen,
+  });
+  factory MeshNode.fromJson(Map<String, dynamic> j) => MeshNode(
+        id: '${j['id'] ?? ''}',
+        name: '${j['name'] ?? ''}',
+        ip: '${j['ip'] ?? ''}',
+        online: j['online'] == true,
+        lastSeen:
+            (j['last_seen'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// 一条有向互测链路（/api/topology 的 links 项）：源节点 TCP 443 测目标节点
+class MeshLink {
+  final String from;
+  final String fromName;
+  final String to;
+  final String toName;
+  final double? latencyMs;
+  final double? lossPct;
+  final int? ts;
+  final bool fresh;
+  final String status; // ok | failed | stale | unknown
+  MeshLink({
+    required this.from,
+    required this.fromName,
+    required this.to,
+    required this.toName,
+    this.latencyMs,
+    this.lossPct,
+    this.ts,
+    required this.fresh,
+    required this.status,
+  });
+  factory MeshLink.fromJson(Map<String, dynamic> j) => MeshLink(
+        from: '${j['from'] ?? ''}',
+        fromName: '${j['from_name'] ?? ''}',
+        to: '${j['to'] ?? ''}',
+        toName: '${j['to_name'] ?? ''}',
+        latencyMs: j['latency_ms'] == null
+            ? null
+            : (j['latency_ms'] as num).toDouble(),
+        lossPct: j['loss_pct'] == null
+            ? null
+            : (j['loss_pct'] as num).toDouble(),
+        ts: (j['ts'] as num?)?.toInt(),
+        fresh: j['fresh'] == true,
+        status: '${j['status'] ?? 'unknown'}',
+      );
+  bool get isOk => status == 'ok';
+}
+
+/// 拓扑全量（/api/topology）
+class MeshTopology {
+  final List<MeshNode> nodes;
+  final List<MeshLink> links;
+  final int nodesTotal;
+  final int nodesOnline;
+  final int linksTotal;
+  final int linksOk;
+  /// 互测成功率 = 通的链路 / 全部链路：只是节点间 TCP 互测的比例，
+  /// 不是 P2P 直连证明，界面文案只写「互测成功率」。
+  final double? directRate;
+  final double? avgLatencyMs;
+  MeshTopology({
+    required this.nodes,
+    required this.links,
+    required this.nodesTotal,
+    required this.nodesOnline,
+    required this.linksTotal,
+    required this.linksOk,
+    this.directRate,
+    this.avgLatencyMs,
+  });
+  factory MeshTopology.fromJson(Map<String, dynamic> j) {
+    final s = (j['stats'] as Map?) ?? {};
+    return MeshTopology(
+      nodes: ((j['nodes'] as List?) ?? [])
+          .map((e) => MeshNode.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      links: ((j['links'] as List?) ?? [])
+          .map((e) => MeshLink.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      nodesTotal: (s['nodes_total'] as num?)?.toInt() ?? 0,
+      nodesOnline: (s['nodes_online'] as num?)?.toInt() ?? 0,
+      linksTotal: (s['links_total'] as num?)?.toInt() ?? 0,
+      linksOk: (s['links_ok'] as num?)?.toInt() ?? 0,
+      directRate: s['direct_rate'] == null
+          ? null
+          : (s['direct_rate'] as num).toDouble(),
+      avgLatencyMs: s['avg_latency_ms'] == null
+          ? null
+          : (s['avg_latency_ms'] as num).toDouble(),
+    );
+  }
+}
+
+/// 一条异常事件（/api/anomalies）
+class AnomalyItem {
+  final String severity; // high | medium
+  final String kind; // offline | route_change | mesh_down | mesh_loss | disk_high
+  final String title;
+  final String detail;
+  final String nodeId;
+  final int ts;
+  AnomalyItem({
+    required this.severity,
+    required this.kind,
+    required this.title,
+    required this.detail,
+    required this.nodeId,
+    required this.ts,
+  });
+  factory AnomalyItem.fromJson(Map<String, dynamic> j) => AnomalyItem(
+        severity: '${j['severity'] ?? 'medium'}',
+        kind: '${j['kind'] ?? ''}',
+        title: '${j['title'] ?? ''}',
+        detail: '${j['detail'] ?? ''}',
+        nodeId: '${j['node_id'] ?? ''}',
+        ts: (j['ts'] as num?)?.toInt() ?? 0,
+      );
+  bool get isHigh => severity == 'high';
+}
+
+/// 事件时间距今：刚刚 / x 分钟前 / x 小时前 / x 天前
+String agoText(int ts) {
+  if (ts <= 0) return '--';
+  final diff =
+      DateTime.now().millisecondsSinceEpoch ~/ 1000 - ts;
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return '${diff ~/ 60} 分钟前';
+  if (diff < 86400) return '${diff ~/ 3600} 小时前';
+  return '${diff ~/ 86400} 天前';
+}

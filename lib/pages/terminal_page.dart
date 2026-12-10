@@ -179,7 +179,7 @@ class _TerminalTabState extends State<TerminalTab> {
                       style: TextStyle(color: BocchiTheme.inkSoft)),
                   const SizedBox(height: 12),
                   FilledButton(
-                    onPressed: () => AppState.instance.goTab(3),
+                    onPressed: () => AppState.instance.goTab(4),
                     child: const Text('去登录'),
                   ),
                 ],

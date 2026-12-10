@@ -4,6 +4,7 @@ import 'state.dart';
 import 'widgets/widgets.dart';
 import 'pages/nodes_page.dart';
 import 'pages/probes_page.dart';
+import 'pages/topology_page.dart';
 import 'pages/terminal_page.dart';
 import 'pages/settings_page.dart';
 
@@ -77,6 +78,7 @@ class _HomePageState extends State<HomePage> {
         final pages = [
           const NodesPage(),
           const ProbesPage(),
+          const TopologyPage(),
           const TerminalTab(),
           const SettingsPage(),
         ];
@@ -97,6 +99,10 @@ class _HomePageState extends State<HomePage> {
                   icon: Icon(Icons.speed_outlined),
                   activeIcon: Icon(Icons.speed),
                   label: '拨测'),
+              const BottomNavigationBarItem(
+                  icon: Icon(Icons.hub_outlined),
+                  activeIcon: Icon(Icons.hub),
+                  label: '拓扑'),
               const BottomNavigationBarItem(
                   icon: Icon(Icons.terminal_outlined),
                   activeIcon: Icon(Icons.terminal),

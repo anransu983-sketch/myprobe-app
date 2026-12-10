@@ -152,7 +152,7 @@ class AppState extends ChangeNotifier {
   ProbeNode? pendingTerminalNode;
   void openTerminalFor(ProbeNode n) {
     pendingTerminalNode = n;
-    tabIndex = 2;
+    tabIndex = 3;
     notifyListeners();
   }
 

@@ -122,6 +122,24 @@ class MyProbeClient {
         .toList();
   }
 
+  // ---------- v6.13：节点互测拓扑 + 异常事件榜（公开只读） ----------
+
+  /// 节点互测拓扑：节点、链路、互测成功率、平均延迟。
+  /// 服务端读接口时自动同步互测任务（节点增减/IP 变化即生效）。
+  Future<MeshTopology> getTopology() async {
+    final j = await _get('/api/topology') as Map<String, dynamic>;
+    return MeshTopology.fromJson(j);
+  }
+
+  /// 24h 异常事件榜：掉线（仅当前仍离线）、路由变化、互测不通/高丢包、
+  /// 磁盘占用≥90%，按严重度再按时间倒序。
+  Future<List<AnomalyItem>> getAnomalies() async {
+    final j = await _get('/api/anomalies') as Map<String, dynamic>;
+    return ((j['anomalies'] as List?) ?? [])
+        .map((e) => AnomalyItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
   // ---------- v6.7：节点详情新数据（公开只读） ----------
 
   /// 三网延迟：{telecom/unicom/mobile: {ts(ms), lat, loss, latest}}
