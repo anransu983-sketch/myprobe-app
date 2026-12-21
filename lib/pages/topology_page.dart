@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'network_quality_page.dart';
 import '../state.dart';
 import '../models.dart';
 import '../theme.dart';
@@ -19,7 +20,8 @@ class _TopologyPageState extends State<TopologyPage> {
   MeshTopology? _topo;
   List<AnomalyItem> _anomalies = [];
   bool _loading = true;
-  int _tab = 0; // 0 拓扑 | 1 异常
+  int _tab = 0; // 0 网络质量 | 1 拓扑 | 2 异常
+  int _nqTick = 0;
 
   @override
   void initState() {
@@ -28,7 +30,10 @@ class _TopologyPageState extends State<TopologyPage> {
   }
 
   Future<void> _fetch() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _nqTick++;
+    });
     try {
       final r = await Future.wait([
         AppState.instance.client.getTopology(),
@@ -52,13 +57,13 @@ class _TopologyPageState extends State<TopologyPage> {
     final topo = _topo;
     return Scaffold(
       appBar: GradientAppBar(
-        title: '🕸️ 拓扑',
+        title: '📶 网络',
         fontSize: 18,
         actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: _fetch),
         ],
       ),
-      body: _loading && topo == null
+      body: _loading && topo == null && _tab != 0
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _fetch,
@@ -67,7 +72,9 @@ class _TopologyPageState extends State<TopologyPage> {
                 children: [
                   _segBar(),
                   const SizedBox(height: 12),
-                  if (_tab == 0) ...[
+                  if (_tab == 0)
+                    NetworkQualityView(refreshTick: _nqTick)
+                  else if (_tab == 1) ...[
                     if (topo != null) _statsCard(topo),
                     const SizedBox(height: 12),
                     if (topo != null) ..._linkGroups(topo),
@@ -86,11 +93,13 @@ class _TopologyPageState extends State<TopologyPage> {
     final n = _anomalies.length;
     return Row(
       children: [
-        Expanded(child: _segBtn(0, '拓扑', null)),
+        Expanded(child: _segBtn(0, '网络质量', null)),
+        const SizedBox(width: 10),
+        Expanded(child: _segBtn(1, '拓扑', null)),
         const SizedBox(width: 10),
         Expanded(
             child: _segBtn(
-                1, '异常', n > 0 ? '$n' : null)),
+                2, '异常', n > 0 ? '$n' : null)),
       ],
     );
   }

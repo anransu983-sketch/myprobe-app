@@ -102,7 +102,7 @@ class _HomePageState extends State<HomePage> {
               const BottomNavigationBarItem(
                   icon: Icon(Icons.hub_outlined),
                   activeIcon: Icon(Icons.hub),
-                  label: '拓扑'),
+                  label: '网络'),
               const BottomNavigationBarItem(
                   icon: Icon(Icons.terminal_outlined),
                   activeIcon: Icon(Icons.terminal),

@@ -133,6 +133,15 @@ class MyProbeClient {
 
   /// 24h 异常事件榜：掉线（仅当前仍离线）、路由变化、互测不通/高丢包、
   /// 磁盘占用≥90%，按严重度再按时间倒序。
+  /// 网络质量看板（借鉴 jbxx.de，服务端 v6.14+）：range=1h|6h|24h|7d|30d|peak
+  /// （peak=近 7 天北京时间 20–24 点晚高峰）。老服务端 404 时抛 ApiError，
+  /// 调用方提示升级服务端，不造数据。
+  Future<NetworkQuality> getNetworkQuality({String range = '24h'}) async {
+    final j = await _get('/api/network-quality', {'range': range})
+        as Map<String, dynamic>;
+    return NetworkQuality.fromJson(j);
+  }
+
   Future<List<AnomalyItem>> getAnomalies() async {
     final j = await _get('/api/anomalies') as Map<String, dynamic>;
     return ((j['anomalies'] as List?) ?? [])

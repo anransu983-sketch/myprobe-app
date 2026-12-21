@@ -551,3 +551,162 @@ String agoText(int ts) {
   if (diff < 86400) return '${diff ~/ 3600} 小时前';
   return '${diff ~/ 86400} 天前';
 }
+
+/// 网络质量状态色块（/api/network-quality 的 buckets 项）
+class NqBucket {
+  final int ts;
+  final double? avgLat;
+  final double? avgLoss;
+  final int samples;
+  final String status; // ok | warn | bad | none
+  const NqBucket(
+      {required this.ts,
+      this.avgLat,
+      this.avgLoss,
+      required this.samples,
+      required this.status});
+  factory NqBucket.fromJson(Map<String, dynamic> j) => NqBucket(
+        ts: (j['ts'] as num?)?.toInt() ?? 0,
+        avgLat: (j['avg_lat'] as num?)?.toDouble(),
+        avgLoss: (j['avg_loss'] as num?)?.toDouble(),
+        samples: (j['samples'] as num?)?.toInt() ?? 0,
+        status: '${j['status'] ?? 'none'}',
+      );
+}
+
+/// 一条线路 = 节点 × 运营商（借鉴 jbxx.de 网络质量看板，服务端 v6.14+）
+class NqLine {
+  final int samples;
+  final double? avgLat;
+  final double? avgLoss;
+  final double? jitter;
+  final double? availability;
+  final double? quality;
+  final double? latestLat;
+  final double? latestLoss;
+  final int? latestTs;
+  final int? lastAnomalyTs;
+  final bool problem;
+  final List<String> problemReasons;
+  final List<NqBucket> buckets;
+  const NqLine({
+    required this.samples,
+    this.avgLat,
+    this.avgLoss,
+    this.jitter,
+    this.availability,
+    this.quality,
+    this.latestLat,
+    this.latestLoss,
+    this.latestTs,
+    this.lastAnomalyTs,
+    required this.problem,
+    this.problemReasons = const [],
+    this.buckets = const [],
+  });
+  factory NqLine.fromJson(Map<String, dynamic> j) {
+    final latest = j['latest'] as Map<String, dynamic>?;
+    return NqLine(
+      samples: (j['samples'] as num?)?.toInt() ?? 0,
+      avgLat: (j['avg_lat'] as num?)?.toDouble(),
+      avgLoss: (j['avg_loss'] as num?)?.toDouble(),
+      jitter: (j['jitter'] as num?)?.toDouble(),
+      availability: (j['availability'] as num?)?.toDouble(),
+      quality: (j['quality'] as num?)?.toDouble(),
+      latestLat: (latest?['lat'] as num?)?.toDouble(),
+      latestLoss: (latest?['loss'] as num?)?.toDouble(),
+      latestTs: (latest?['ts'] as num?)?.toInt(),
+      lastAnomalyTs: (j['last_anomaly_ts'] as num?)?.toInt(),
+      problem: j['problem'] == true,
+      problemReasons:
+          ((j['problem_reasons'] as List?) ?? []).map((e) => '$e').toList(),
+      buckets: ((j['buckets'] as List?) ?? [])
+          .map((e) => NqBucket.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class NqNode {
+  final String id;
+  final String name;
+  final bool online;
+  final int lastSeen;
+  final double? quality;
+  final double? avgLat;
+  final int problemLines;
+  final Map<String, NqLine> carriers; // telecom / unicom / mobile
+  const NqNode({
+    required this.id,
+    required this.name,
+    required this.online,
+    required this.lastSeen,
+    this.quality,
+    this.avgLat,
+    required this.problemLines,
+    required this.carriers,
+  });
+  factory NqNode.fromJson(Map<String, dynamic> j) => NqNode(
+        id: '${j['id'] ?? ''}',
+        name: '${j['name'] ?? ''}',
+        online: j['online'] == true,
+        lastSeen: (j['last_seen'] as num?)?.toInt() ?? 0,
+        quality: (j['quality'] as num?)?.toDouble(),
+        avgLat: (j['avg_lat'] as num?)?.toDouble(),
+        problemLines: (j['problem_lines'] as num?)?.toInt() ?? 0,
+        carriers: ((j['carriers'] as Map?) ?? {}).map((k, v) =>
+            MapEntry('$k', NqLine.fromJson(v as Map<String, dynamic>))),
+      );
+  String get displayName => name.isEmpty ? id : name;
+  double? get meanLoss {
+    final v = carriers.values.map((c) => c.avgLoss).whereType<double>();
+    return v.isEmpty ? null : v.reduce((a, b) => a + b) / v.length;
+  }
+
+  double? get meanJitter {
+    final v = carriers.values.map((c) => c.jitter).whereType<double>();
+    return v.isEmpty ? null : v.reduce((a, b) => a + b) / v.length;
+  }
+
+  int? get lastAnomalyTs {
+    final v = carriers.values.map((c) => c.lastAnomalyTs).whereType<int>();
+    return v.isEmpty ? null : v.reduce((a, b) => a > b ? a : b);
+  }
+}
+
+/// 网络质量全量（/api/network-quality）
+class NetworkQuality {
+  final String range;
+  final int bucketSeconds;
+  final String qualityFormula;
+  final int nodesTotal;
+  final int nodesOnline;
+  final int linesTotal;
+  final int linesProblem;
+  final List<NqNode> nodes;
+  const NetworkQuality({
+    required this.range,
+    required this.bucketSeconds,
+    required this.qualityFormula,
+    required this.nodesTotal,
+    required this.nodesOnline,
+    required this.linesTotal,
+    required this.linesProblem,
+    required this.nodes,
+  });
+  factory NetworkQuality.fromJson(Map<String, dynamic> j) {
+    final s = (j['stats'] as Map?) ?? {};
+    return NetworkQuality(
+      range: '${j['range'] ?? '24h'}',
+      bucketSeconds: (j['bucket_seconds'] as num?)?.toInt() ?? 3600,
+      qualityFormula: '${j['quality_formula'] ?? ''}',
+      nodesTotal: (s['nodes_total'] as num?)?.toInt() ?? 0,
+      nodesOnline: (s['nodes_online'] as num?)?.toInt() ?? 0,
+      linesTotal: (s['lines_total'] as num?)?.toInt() ?? 0,
+      linesProblem: (s['lines_problem'] as num?)?.toInt() ?? 0,
+      nodes: ((j['nodes'] as List?) ?? [])
+          .map((e) => NqNode.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
